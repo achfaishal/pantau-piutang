@@ -345,6 +345,46 @@ function registerWebMcp() {
       return { filter: bucket, visibleInvoices: document.querySelectorAll("#invoiceBody tr").length };
     },
   }, { signal: controller.signal });
+  context.registerTool({
+    name: "import_customer_contacts",
+    title: "Import master kontak customer",
+    description: "Menyimpan daftar nomor WhatsApp customer yang sudah dinormalisasi ke database D1. Gunakan hanya untuk data master yang sudah ditinjau admin.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        seedVersion: { type: "string" },
+        contacts: {
+          type: "array",
+          maxItems: 2000,
+          items: {
+            type: "object",
+            properties: {
+              customer_name: { type: "string" },
+              customer_key: { type: "string" },
+              phones: { type: "array", items: { type: "string" }, minItems: 1 },
+              preferred_phone: { type: ["string", "null"] },
+              needs_review: { type: "boolean" },
+            },
+            required: ["customer_name", "customer_key", "phones", "needs_review"],
+            additionalProperties: false,
+          },
+        },
+      },
+      required: ["seedVersion", "contacts"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, untrustedContentHint: false },
+    async execute(input) {
+      const response = await fetch("/api/admin/contacts", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(input),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.error || "Kontak belum bisa disimpan.");
+      return result;
+    },
+  }, { signal: controller.signal });
 }
 
 initialize().then(registerWebMcp).catch(() => showToast("Data contoh belum bisa dimuat.", true));
