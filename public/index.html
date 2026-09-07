@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="description" content="Pantau invoice jatuh tempo dan perbarui data langsung dari file Excel." />
+    <title>Pantau Piutang</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&amp;family=Manrope:wght@600;700;800&amp;display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <header class="topbar">
+        <a class="brand" href="#" aria-label="Pantau Piutang, beranda">
+          <span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></span>
+          <span>Pantau<span>Piutang</span></span>
+        </a>
+        <div class="topbar-actions">
+          <div class="data-stamp"><span class="pulse"></span><span id="dataStamp">Data contoh · 7 Sep 2026</span></div>
+          <button class="button button-primary" id="uploadButton" type="button">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m0 0 4.5 4.5M12 4 7.5 8.5M5 14v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4"/></svg>
+            Upload Excel
+          </button>
+          <input id="fileInput" type="file" accept=".xlsx" hidden />
+        </div>
+      </header>
+
+      <main>
+        <section class="intro-row">
+          <div>
+            <p class="eyebrow">RINGKASAN PIUTANG</p>
+            <h1>Yang perlu dikejar,<br /><em>kelihatan jelas.</em></h1>
+          </div>
+          <p class="intro-copy">Saldo terbuka dikelompokkan otomatis berdasarkan tanggal jatuh tempo. Klik salah satu kelompok untuk melihat invoice-nya.</p>
+        </section>
+
+        <section class="kpi-grid" aria-label="Ringkasan utama">
+          <article class="kpi-card kpi-dark">
+            <div class="kpi-label">Total piutang terbuka <span class="kpi-icon">↗</span></div>
+            <div class="kpi-value" id="totalBalance">Memuat…</div>
+            <div class="kpi-foot"><span id="openCount">— invoice</span><span class="mini-line" aria-hidden="true"></span></div>
+          </article>
+          <article class="kpi-card kpi-danger" data-filter="overdue">
+            <div class="kpi-label">Sudah lewat jatuh tempo <span class="kpi-icon">!</span></div>
+            <div class="kpi-value" id="overdueBalance">Memuat…</div>
+            <div class="kpi-foot"><span id="overdueCount">— invoice</span><span class="accent-pill">Perlu aksi</span></div>
+          </article>
+          <article class="kpi-card kpi-warning" data-filter="upcoming">
+            <div class="kpi-label">Jatuh tempo ≤ 14 hari <span class="kpi-icon">◷</span></div>
+            <div class="kpi-value" id="upcomingBalance">Memuat…</div>
+            <div class="kpi-foot"><span id="upcomingCount">— invoice</span><span>Segera</span></div>
+          </article>
+          <article class="kpi-card kpi-clean">
+            <div class="kpi-label">Belum jatuh tempo <span class="kpi-icon">✓</span></div>
+            <div class="kpi-value" id="futureBalance">Memuat…</div>
+            <div class="kpi-foot"><span id="futureCount">— invoice</span><span>Aman</span></div>
+          </article>
+        </section>
+
+        <section class="work-grid">
+          <article class="panel aging-panel">
+            <div class="panel-heading">
+              <div><p class="eyebrow">POSISI UMUR</p><h2>Peta jatuh tempo</h2></div>
+              <button class="text-button" id="resetFilter" type="button">Tampilkan semua</button>
+            </div>
+            <div class="aging-track" id="agingTrack" aria-label="Distribusi saldo berdasarkan jatuh tempo"></div>
+            <div class="aging-list" id="agingList"></div>
+          </article>
+
+          <article class="panel import-panel">
+            <div class="upload-ornament" aria-hidden="true">
+              <svg viewBox="0 0 64 64"><path d="M18 8h21l11 11v37H18z"/><path d="M39 8v12h11M25 30h18M25 38h18M25 46h11"/></svg>
+            </div>
+            <div>
+              <p class="eyebrow">PERBARUI DATA</p>
+              <h2>Tarik file. Beres.</h2>
+              <p>Pakai file Excel dengan kolom yang sama. Data lama di perangkat ini akan diganti setelah pengecekan.</p>
+            </div>
+            <button class="drop-zone" id="dropZone" type="button">
+              <span class="drop-icon">＋</span>
+              <span><strong>Pilih atau tarik file .xlsx</strong><small>Maksimal 10 MB · data diproses di browser</small></span>
+            </button>
+          </article>
+        </section>
+
+        <section class="panel table-panel">
+          <div class="table-toolbar">
+            <div>
+              <p class="eyebrow">DAFTAR INVOICE</p>
+              <h2 id="tableTitle">Semua piutang terbuka</h2>
+            </div>
+            <label class="search-box">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="m16 16 4 4"/></svg>
+              <span class="sr-only">Cari invoice atau pelanggan</span>
+              <input id="searchInput" type="search" placeholder="Cari invoice / pelanggan" />
+            </label>
+          </div>
+          <div class="active-filter" id="activeFilter" hidden></div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Invoice</th><th>Pelanggan</th><th>Jatuh tempo</th><th>Posisi</th><th class="align-right">Saldo</th></tr></thead>
+              <tbody id="invoiceBody"></tbody>
+            </table>
+          </div>
+          <div class="table-footer"><span id="tableCount">Menampilkan 8 invoice prioritas</span><button class="text-button" id="showMore" type="button">Lihat lebih banyak</button></div>
+        </section>
+      </main>
+    </div>
+
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+    <script src="vendor/jszip.min.js"></script>
+    <script src="app.js"></script>
+  </body>
+</html>

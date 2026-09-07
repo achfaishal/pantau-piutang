@@ -1,0 +1,16 @@
+[
+  {"invoice":"DEMO-001","customer":"Toko Angkasa","dueDate":"2026-08-03","balance":12500000},
+  {"invoice":"DEMO-002","customer":"PT Bumi Karya","dueDate":"2026-08-18","balance":8750000},
+  {"invoice":"DEMO-003","customer":"CV Sinar Baru","dueDate":"2026-08-28","balance":6200000},
+  {"invoice":"DEMO-004","customer":"Studio Kayu","dueDate":"2026-08-31","balance":4800000},
+  {"invoice":"DEMO-005","customer":"Niaga Bersama","dueDate":"2026-09-02","balance":3250000},
+  {"invoice":"DEMO-006","customer":"Toko Selatan","dueDate":"2026-09-05","balance":7900000},
+  {"invoice":"DEMO-007","customer":"Kreasi Ruang","dueDate":"2026-09-07","balance":2100000},
+  {"invoice":"DEMO-008","customer":"PT Maju Jaya","dueDate":"2026-09-10","balance":5800000},
+  {"invoice":"DEMO-009","customer":"Sentra Interior","dueDate":"2026-09-13","balance":9400000},
+  {"invoice":"DEMO-010","customer":"Prima Furnitur","dueDate":"2026-09-17","balance":11800000},
+  {"invoice":"DEMO-011","customer":"Rumah Reka","dueDate":"2026-09-20","balance":7300000},
+  {"invoice":"DEMO-012","customer":"PT Cipta Guna","dueDate":"2026-09-25","balance":19300000},
+  {"invoice":"DEMO-013","customer":"Mitra Usaha","dueDate":"2026-09-28","balance":4550000},
+  {"invoice":"DEMO-014","customer":"Karya Mandiri","dueDate":"2026-10-02","balance":3650000}
+]
