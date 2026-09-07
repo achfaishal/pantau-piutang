@@ -77,7 +77,8 @@ button { color: inherit; }
   transition: transform .2s ease, box-shadow .2s ease;
 }
 .button:hover { transform: translateY(-1px); }
-.button-primary { color: white; background: var(--night); box-shadow: 0 7px 18px rgba(23, 49, 45, .18); }
+.button-primary { color: white; background: #d92d20; box-shadow: 0 7px 18px rgba(217, 45, 32, .22); }
+.button-primary:hover { background: #b42318; }
 .button svg { width: 19px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 
 main { width: min(1460px, calc(100% - clamp(36px, 7vw, 112px))); margin: 0 auto; padding: 52px 0 72px; }
