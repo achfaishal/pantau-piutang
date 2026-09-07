@@ -70,9 +70,13 @@ function normalizeRow(row) {
   const status = classify(dueDate);
   return {
     invoice: String(row.invoice ?? row.fcnoinv ?? "").trim(),
+    customerCode: String(row.customerCode ?? row.fckdcust ?? "").trim(),
     customer: String(row.customer ?? row.fcnmcust ?? row.fckdcust ?? "Tanpa nama").trim() || String(row.fckdcust ?? "Tanpa nama"),
     dueDate,
     balance: Number(row.balance ?? row.fnsaldo ?? 0) || 0,
+    phone: String(row.phone ?? "").replace(/\D/g, ""),
+    needsReview: Boolean(Number(row.needsReview ?? 0)),
+    contactCount: Number(row.contactCount ?? 0),
     ...status,
   };
 }
@@ -108,6 +112,22 @@ function humanPosition(row) {
 
 function initials(name) {
   return name.split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase();
+}
+
+function whatsappMessage(row) {
+  const timing = row.days !== null && row.days < 0 ? "telah jatuh tempo" : "akan jatuh tempo";
+  const date = row.dueDate ? dateFormat.format(row.dueDate) : "tanggal yang tercantum pada invoice";
+  return `Halo ${row.customer}, kami dari tim Finance MG BOX ingin mengingatkan bahwa invoice ${row.invoice} sebesar ${rupiah.format(row.balance).replace(",00", "")} ${timing} pada ${date}. Mohon konfirmasi status pembayarannya. Terima kasih.`;
+}
+
+function whatsappCell(row) {
+  if (row.phone && /^628\d{7,12}$/.test(row.phone) && !row.needsReview) {
+    const href = `https://wa.me/${row.phone}?text=${encodeURIComponent(whatsappMessage(row))}`;
+    return `<a class="whatsapp-button" href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer" aria-label="Chat ${escapeHtml(row.customer)} di WhatsApp" title="Buka draft WhatsApp"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11.6a8 8 0 0 1-11.7 7.1L4 20l1.3-4.1A8 8 0 1 1 20 11.6Z"/><path d="M8.4 8.1c.3 3.5 2 5.2 5.5 5.5M13.9 13.6l1.7-1.2M8.4 8.1 9.7 6.7"/></svg><span>Chat</span></a>`;
+  }
+  const label = row.needsReview || row.contactCount > 1 ? "Cek nomor" : "Belum ada";
+  const title = row.needsReview ? "Customer punya lebih dari satu nomor; tentukan PIC utama dahulu" : "Nomor WhatsApp customer belum ditemukan";
+  return `<span class="whatsapp-unavailable" title="${escapeHtml(title)}">${label}</span>`;
 }
 
 function render() {
@@ -156,7 +176,7 @@ function render() {
   els.invoiceBody.replaceChildren(...visible.slice(0, rowLimit).map((row) => {
     const tr = document.createElement("tr");
     const style = palette[row.bucket];
-    tr.innerHTML = `<td class="invoice-id">#${escapeHtml(row.invoice)}</td><td><span class="customer-cell"><span class="avatar">${escapeHtml(initials(row.customer))}</span>${escapeHtml(row.customer)}</span></td><td>${row.dueDate ? dateFormat.format(row.dueDate) : "—"}</td><td><span class="status-pill" style="color:${style.tone};background:${style.bg}">${escapeHtml(humanPosition(row))}</span></td><td class="align-right balance">${rupiah.format(row.balance).replace(",00", "")}</td>`;
+    tr.innerHTML = `<td class="invoice-id">#${escapeHtml(row.invoice)}</td><td><span class="customer-cell"><span class="avatar">${escapeHtml(initials(row.customer))}</span>${escapeHtml(row.customer)}</span></td><td>${row.dueDate ? dateFormat.format(row.dueDate) : "—"}</td><td><span class="status-pill" style="color:${style.tone};background:${style.bg}">${escapeHtml(humanPosition(row))}</span></td><td>${whatsappCell(row)}</td><td class="align-right balance">${rupiah.format(row.balance).replace(",00", "")}</td>`;
     return tr;
   }));
 
@@ -246,16 +266,22 @@ async function handleFile(file) {
   try {
     showToast("Sedang membaca dan mengecek file…");
     const parsed = await parseXlsx(file);
-    rows = parsed;
-    localStorage.setItem("pantau-piutang-rows", JSON.stringify(parsed.map((row) => ({ ...row, dueDate: row.dueDate?.toISOString() }))));
-    localStorage.setItem("pantau-piutang-file", JSON.stringify({ name: file.name, importedAt: new Date().toISOString() }));
+    showToast("File valid. Menyimpan snapshot ke database…");
+    const response = await fetch("/api/import", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ fileName: file.name, rows: parsed }),
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(result.error || "Database belum bisa menyimpan data.");
+    rows = (result.rows ?? []).map(normalizeRow).filter((row) => row.invoice && row.balance > 0);
     activeBucket = null;
     activeGroup = null;
     rowLimit = 8;
     els.searchInput.value = "";
-    els.dataStamp.textContent = `${file.name} · baru diperbarui`;
+    els.dataStamp.textContent = `${file.name} · tersimpan di D1`;
     render();
-    showToast(`${parsed.length} invoice bersaldo terbuka berhasil dimuat.`);
+    showToast(`${rows.length} invoice bersaldo terbuka berhasil disimpan.`);
   } catch (error) {
     showToast(error.message || "File belum bisa diproses.", true);
   } finally {
@@ -276,16 +302,21 @@ document.querySelectorAll(".kpi-card[data-filter]").forEach((card) => card.addEv
 els.dropZone.addEventListener("drop", (event) => handleFile(event.dataTransfer.files[0]));
 
 async function initialize() {
-  const cached = localStorage.getItem("pantau-piutang-rows");
-  const meta = localStorage.getItem("pantau-piutang-file");
-  if (cached) {
-    try {
-      rows = JSON.parse(cached).map(normalizeRow).filter((row) => row.invoice && row.balance > 0);
-      if (meta) {
-        const info = JSON.parse(meta);
-        els.dataStamp.textContent = `${info.name} · tersimpan di perangkat ini`;
-      }
-    } catch { localStorage.removeItem("pantau-piutang-rows"); }
+  try {
+    const response = await fetch("/api/invoices", { headers: { accept: "application/json" } });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(result.error || "Database belum bisa dibaca.");
+    rows = (result.rows ?? []).map(normalizeRow).filter((row) => row.invoice && row.balance > 0);
+    if (result.meta) {
+      const updated = new Date(result.meta.importedAt).toLocaleString("id-ID", { dateStyle: "medium", timeStyle: "short" });
+      els.dataStamp.textContent = `${result.meta.fileName} · ${updated}`;
+    } else {
+      els.dataStamp.textContent = "Belum ada upload · D1 siap";
+    }
+  } catch (error) {
+    console.error(error);
+    els.dataStamp.textContent = "Mode contoh · database belum tersambung";
+    showToast(error.message || "Database belum bisa dibaca.", true);
   }
   if (!rows.length) {
     const response = await fetch("sample-data.json");

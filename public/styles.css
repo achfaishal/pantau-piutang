@@ -139,7 +139,7 @@ h2 { margin: 0; font-size: 1.25rem; letter-spacing: -.035em; }
 .search-box input { width: 100%; border: 0; outline: 0; background: transparent; font-size: .88rem; }
 .active-filter { margin: 0 26px 16px; padding: 9px 12px; border-radius: 9px; color: #5d3100; background: #fff3d1; font-size: .84rem; }
 .table-wrap { overflow-x: auto; }
-table { width: 100%; border-collapse: collapse; }
+table { width: 100%; min-width: 980px; border-collapse: collapse; }
 th { padding: 12px 26px; color: #71807b; border-block: 1px solid #e8ebe7; background: #f7f8f5; text-align: left; font-size: .73rem; letter-spacing: .07em; text-transform: uppercase; }
 td { padding: 17px 26px; border-bottom: 1px solid #edf0ec; font-size: .9rem; }
 tbody tr:hover { background: #fafbf8; }
@@ -148,6 +148,11 @@ tbody tr:hover { background: #fafbf8; }
 .avatar { width: 30px; height: 30px; display: grid; place-items: center; border-radius: 9px; color: #315047; background: #dfe8df; font-weight: 800; font-size: .72rem; }
 .status-pill { display: inline-flex; align-items: center; gap: 6px; padding: 6px 9px; border-radius: 99px; font-weight: 700; font-size: .75rem; white-space: nowrap; }
 .status-pill::before { content: ""; width: 6px; height: 6px; border-radius: 99px; background: currentColor; }
+.whatsapp-button { width: fit-content; display: inline-flex; align-items: center; gap: 7px; padding: 7px 11px; border-radius: 9px; color: #176b3a; background: #e6f7ec; text-decoration: none; font-weight: 800; font-size: .76rem; transition: transform .2s ease, background .2s ease; white-space: nowrap; }
+.whatsapp-button:hover { background: #d2f1dd; transform: translateY(-1px); }
+.whatsapp-button:focus-visible { outline: 3px solid rgba(37, 211, 102, .28); outline-offset: 2px; }
+.whatsapp-button svg { width: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.whatsapp-unavailable { display: inline-flex; padding: 7px 10px; border: 1px dashed #ccd3cd; border-radius: 9px; color: #7a8580; background: #f7f8f6; font-size: .73rem; font-weight: 700; white-space: nowrap; cursor: help; }
 .align-right { text-align: right; }
 .balance { font-family: "Manrope", sans-serif; font-weight: 700; }
 .table-footer { padding: 15px 26px; color: var(--muted); font-size: .82rem; }

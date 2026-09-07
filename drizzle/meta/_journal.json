@@ -1,0 +1,13 @@
+{
+  "version": "7",
+  "dialect": "sqlite",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "6",
+      "when": 1788807017186,
+      "tag": "0000_tidy_stark_industries",
+      "breakpoints": true
+    }
+  ]
+}

@@ -1,4 +1,6 @@
 dist/
 work/
 node_modules/
+.pnpm-store/
+.private/
 *.log

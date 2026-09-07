@@ -1,6 +1,5 @@
-import { cp, mkdir, rm } from "node:fs/promises";
+import { copyFile, mkdir } from "node:fs/promises";
 
-await rm("dist", { recursive: true, force: true });
-await mkdir("dist", { recursive: true });
-await cp("public", "dist", { recursive: true });
-console.log("Static site built in dist/");
+await mkdir("dist/server", { recursive: true });
+await copyFile("server/worker.js", "dist/server/index.js");
+console.log("Server worker added to the Sites artifact.");
