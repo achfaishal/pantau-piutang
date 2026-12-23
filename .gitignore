@@ -3,4 +3,6 @@ work/
 node_modules/
 .pnpm-store/
 .private/
+.wrangler/
+.wrangler-test/
 *.log

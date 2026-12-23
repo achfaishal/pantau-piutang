@@ -1,390 +1,667 @@
-const DAY = 86_400_000;
-const palette = {
-  overdue2: { label: "Lewat > 2 minggu", short: "> 2 minggu", color: "#d84636", bg: "#ffe5df", tone: "#8d2f24" },
-  overdue1to2: { label: "Lewat 1–2 minggu", short: "1–2 minggu lewat", color: "#ff735f", bg: "#ffebe7", tone: "#9e382b" },
-  overdue1: { label: "Lewat ≤ 1 minggu", short: "≤ 1 minggu lewat", color: "#f59c61", bg: "#fff0e7", tone: "#8c4b21" },
-  today: { label: "Jatuh tempo hari ini", short: "Hari ini", color: "#e8ac32", bg: "#fff3d4", tone: "#775000" },
-  due1: { label: "Jatuh tempo ≤ 1 minggu", short: "≤ 1 minggu", color: "#f6c658", bg: "#fff5d9", tone: "#725407" },
-  due1to2: { label: "Jatuh tempo 1–2 minggu", short: "1–2 minggu", color: "#a9c45b", bg: "#edf5d7", tone: "#48601d" },
-  future: { label: "Jatuh tempo > 2 minggu", short: "> 2 minggu", color: "#71917e", bg: "#e6efea", tone: "#355346" },
+import { ApiError, createApiClient } from "./js/api-client.js";
+import { element, clear, option } from "./js/dom.js";
+import { FOLLOW_UP_OUTCOMES, buildRecordPayload, buildResultInput } from "./js/follow-up-form.js";
+import { formatClassification, formatDateOnly, formatMoney, formatOutcome, stateLabel } from "./js/formatters.js";
+
+const OUTCOME_LABELS = {
+  NO_RESPONSE: "Tidak ada respons",
+  NO_CLEAR_RESPONSE: "Menunggu konfirmasi",
+  PROMISE_TO_PAY: "Promise to Pay",
+  CLAIMED_PAID: "Mengaku sudah bayar",
+  DISPUTE_ISSUE: "Issue / dispute",
+  OTHER: "Lainnya",
 };
+const state = {
+  session: null,
+  dashboard: null,
+  queue: null,
+  selectedFollowUps: new Map(),
+  preparedImport: null,
+  importState: "IDLE",
+  pendingWarningPayload: null,
+  lastRecorded: null,
+  customer: null,
+};
+const ids = ["authState","authTitle","authMessage","retrySession","authenticatedApp","sessionRole","globalSnapshot",
+  "globalAlert","dashboardScreen","followupScreen","importScreen","customerScreen","dashboardContext","noSnapshotState",
+  "dashboardContent","kpiGrid","customerRows","followupContext","followupNoSnapshot","followupContent","customerQueue",
+  "verificationQueue","scheduledQueue","customerQueueCount","verificationQueueCount","followUpForm","defaultResultFields",
+  "selectedInvoices","overrideFields","recordFollowUpButton","clearFollowUpSelection","correctionPanel","correctionForm",
+  "correctionResultFields","importForm","importStateBadge","importResult","prepareImportButton","backToDashboard",
+  "customerTitle","customerContext","customerInvoiceRows","contactDisplay","contactForm","toggleContactForm",
+  "whatsappPreviewButton","whatsappPreview","warningDialog","warningDetails","proceedWarningButton","toast"];
+const $ = Object.fromEntries(ids.map((id) => [id, document.getElementById(id)]));
+const api = createApiClient({ onUnauthorized: () => showAuthState("SESSION_EXPIRED") });
 
-const order = ["overdue2", "overdue1to2", "overdue1", "today", "due1", "due1to2", "future"];
-const els = Object.fromEntries([
-  "fileInput", "uploadButton", "dropZone", "dataStamp", "agingTrack", "agingList", "invoiceBody",
-  "searchInput", "activeFilter", "tableTitle", "tableCount", "showMore", "resetFilter", "toast",
-  "totalBalance", "openCount", "overdueBalance", "overdueCount", "upcomingBalance", "upcomingCount",
-  "futureBalance", "futureCount",
-].map((id) => [id, document.getElementById(id)]));
-
-let rows = [];
-let activeBucket = null;
-let activeGroup = null;
-let rowLimit = 8;
-
-const rupiah = new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR", maximumFractionDigits: 0 });
-const compact = new Intl.NumberFormat("id-ID", { notation: "compact", compactDisplay: "short", maximumFractionDigits: 1 });
-const dateFormat = new Intl.DateTimeFormat("id-ID", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
-
-function midnightToday() {
-  const d = new Date();
-  return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate());
+function showAuthState(kind) {
+  state.session = null;
+  $.authenticatedApp.hidden = true;
+  $.authState.hidden = false;
+  $.authTitle.textContent = kind === "SESSION_EXPIRED" ? "Sesi berakhir" : "Sesi diperlukan";
+  $.authMessage.textContent = kind === "SESSION_EXPIRED"
+    ? "Sesi Anda sudah tidak berlaku. Masuk kembali melalui identity provider organisasi, lalu periksa sesi."
+    : "Masuk melalui identity provider organisasi untuk menggunakan Pantau Piutang.";
 }
 
-function parseDate(value) {
-  if (value instanceof Date && !Number.isNaN(value.valueOf())) return new Date(Date.UTC(value.getFullYear(), value.getMonth(), value.getDate()));
-  if (typeof value === "number" && Number.isFinite(value)) return new Date(Date.UTC(1899, 11, 30) + Math.round(value) * DAY);
-  const raw = String(value ?? "").trim();
-  if (!raw) return null;
-  const months = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, mei: 4, jun: 5, jul: 6, aug: 7, agu: 7, sep: 8, oct: 9, okt: 9, nov: 10, dec: 11, des: 11 };
-  const named = raw.match(/^(\d{1,2})[-/ ]([A-Za-z]{3})[-/ ](\d{2,4})/);
-  if (named) {
-    const year = Number(named[3]) + (named[3].length === 2 ? 2000 : 0);
-    const month = months[named[2].toLowerCase()];
-    if (month !== undefined) return new Date(Date.UTC(year, month, Number(named[1])));
+function showToast(message, error = false) {
+  $.toast.textContent = message;
+  $.toast.className = `toast is-visible${error ? " is-error" : ""}`;
+  clearTimeout(showToast.timer);
+  showToast.timer = setTimeout(() => { $.toast.className = "toast"; }, 5000);
+}
+
+function showAlert(message, kind = "error", correlationId = null) {
+  $.globalAlert.hidden = false;
+  $.globalAlert.className = `alert is-${kind}`;
+  $.globalAlert.textContent = correlationId ? `${message} · Correlation ID: ${correlationId}` : message;
+}
+
+function clearAlert() {
+  $.globalAlert.hidden = true;
+  $.globalAlert.textContent = "";
+}
+
+function handleError(error, context = "") {
+  if (!(error instanceof ApiError)) {
+    showAlert("Terjadi kesalahan UI yang tidak terduga.");
+    return;
   }
-  const iso = raw.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
-  if (iso) return new Date(Date.UTC(Number(iso[1]), Number(iso[2]) - 1, Number(iso[3])));
-  const numeric = raw.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{2,4})$/);
-  if (numeric) {
-    const year = Number(numeric[3]) + (numeric[3].length === 2 ? 2000 : 0);
-    return new Date(Date.UTC(year, Number(numeric[2]) - 1, Number(numeric[1])));
-  }
-  return null;
-}
-
-function classify(dueDate) {
-  if (!dueDate) return { bucket: "future", days: null };
-  const days = Math.round((dueDate.getTime() - midnightToday()) / DAY);
-  if (days < -14) return { bucket: "overdue2", days };
-  if (days < -7) return { bucket: "overdue1to2", days };
-  if (days < 0) return { bucket: "overdue1", days };
-  if (days === 0) return { bucket: "today", days };
-  if (days <= 7) return { bucket: "due1", days };
-  if (days <= 14) return { bucket: "due1to2", days };
-  return { bucket: "future", days };
-}
-
-function normalizeRow(row) {
-  const dueDate = parseDate(row.dueDate ?? row.fdjt);
-  const status = classify(dueDate);
-  return {
-    invoice: String(row.invoice ?? row.fcnoinv ?? "").trim(),
-    customerCode: String(row.customerCode ?? row.fckdcust ?? "").trim(),
-    customer: String(row.customer ?? row.fcnmcust ?? row.fckdcust ?? "Tanpa nama").trim() || String(row.fckdcust ?? "Tanpa nama"),
-    dueDate,
-    balance: Number(row.balance ?? row.fnsaldo ?? 0) || 0,
-    phone: String(row.phone ?? "").replace(/\D/g, ""),
-    needsReview: Boolean(Number(row.needsReview ?? 0)),
-    contactCount: Number(row.contactCount ?? 0),
-    ...status,
+  if (error.status === 401) return;
+  const messages = {
+    403: context === "contact" ? "Anda tidak memiliki izin untuk mengubah Contact/PIC." : "Anda tidak memiliki izin untuk tindakan ini.",
+    413: "File atau request melebihi batas teknis runtime.",
+    415: "Format request atau file tidak didukung.",
+    422: error.message,
+    500: "Server tidak dapat menyelesaikan request dengan aman.",
+    503: "Konfigurasi internal runtime belum aman atau belum lengkap.",
   };
+  if (error.status === 409 && ["STALE_WHATSAPP_CONTEXT","STALE_CONTACT_CONTEXT","STALE_IMPORT_BASELINE",
+    "ACTIVATION_CONFLICT","PREPARED_IMPORT_ALREADY_FINALIZED"].includes(error.code)) {
+    showAlert("Data berubah. Muat ulang dan periksa kembali customer, invoice, contact, atau snapshot sebelum melanjutkan.", "error", error.correlationId);
+    return;
+  }
+  showAlert(messages[error.status] ?? error.message, error.status === 422 ? "info" : "error", error.correlationId);
 }
 
-function summarize(data = rows) {
-  const byBucket = Object.fromEntries(order.map((key) => [key, { count: 0, balance: 0 }]));
-  data.forEach((row) => {
-    byBucket[row.bucket].count += 1;
-    byBucket[row.bucket].balance += row.balance;
+function setBusy(button, busy, busyText = "Memproses…") {
+  if (!button) return;
+  if (busy) {
+    button.dataset.originalText = button.textContent;
+    button.textContent = busyText;
+  } else if (button.dataset.originalText) {
+    button.textContent = button.dataset.originalText;
+  }
+  button.disabled = busy;
+}
+
+function showScreen(name) {
+  for (const screen of ["dashboard","followup","import","customer"]) {
+    $[`${screen}Screen`].hidden = screen !== name;
+  }
+  document.querySelectorAll("[data-screen]").forEach((button) => {
+    button.classList.toggle("is-active", button.dataset.screen === name);
   });
-  const total = data.reduce((sum, row) => sum + row.balance, 0);
-  const overdueKeys = ["overdue2", "overdue1to2", "overdue1"];
-  const upcomingKeys = ["today", "due1", "due1to2"];
-  return {
-    total,
-    count: data.length,
-    overdueBalance: overdueKeys.reduce((sum, key) => sum + byBucket[key].balance, 0),
-    overdueCount: overdueKeys.reduce((sum, key) => sum + byBucket[key].count, 0),
-    upcomingBalance: upcomingKeys.reduce((sum, key) => sum + byBucket[key].balance, 0),
-    upcomingCount: upcomingKeys.reduce((sum, key) => sum + byBucket[key].count, 0),
-    futureBalance: byBucket.future.balance,
-    futureCount: byBucket.future.count,
-    byBucket,
-  };
+  clearAlert();
 }
 
-function humanPosition(row) {
-  if (row.days === null) return "Tanggal belum ada";
-  if (row.days === 0) return "Hari ini";
-  const abs = Math.abs(row.days);
-  return row.days < 0 ? `${abs} hari lewat` : `${abs} hari lagi`;
+function snapshotContext(snapshot) {
+  if (!snapshot) return element("span", { text: "Belum ada snapshot aktif" });
+  const freshness = snapshot.freshness?.status ?? snapshot.freshness ?? "UNKNOWN";
+  return element("div", {}, [
+    element("strong", { text: `Snapshot Date: ${formatDateOnly(snapshot.snapshotDate)}` }),
+    element("span", { className: `freshness ${freshness === "STALE" ? "stale" : "fresh"}`,
+      text: freshness === "STALE" ? "STALE — financial aging tetap berdasarkan Snapshot Date" : "FRESH" }),
+    element("small", { text: `Version ${snapshot.snapshotVersion} · revision ${snapshot.activeRevision}` }),
+  ]);
 }
 
-function initials(name) {
-  return name.split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase();
-}
-
-function whatsappMessage(row) {
-  const timing = row.days !== null && row.days < 0 ? "telah jatuh tempo" : "akan jatuh tempo";
-  const date = row.dueDate ? dateFormat.format(row.dueDate) : "tanggal yang tercantum pada invoice";
-  return `Halo ${row.customer}, kami dari tim Finance MG BOX ingin mengingatkan bahwa invoice ${row.invoice} sebesar ${rupiah.format(row.balance).replace(",00", "")} ${timing} pada ${date}. Mohon konfirmasi status pembayarannya. Terima kasih.`;
-}
-
-function whatsappCell(row) {
-  if (row.phone && /^628\d{7,12}$/.test(row.phone) && !row.needsReview) {
-    const href = `https://wa.me/${row.phone}?text=${encodeURIComponent(whatsappMessage(row))}`;
-    return `<a class="whatsapp-button" href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer" aria-label="Chat ${escapeHtml(row.customer)} di WhatsApp" title="Buka draft WhatsApp"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11.6a8 8 0 0 1-11.7 7.1L4 20l1.3-4.1A8 8 0 1 1 20 11.6Z"/><path d="M8.4 8.1c.3 3.5 2 5.2 5.5 5.5M13.9 13.6l1.7-1.2M8.4 8.1 9.7 6.7"/></svg><span>Chat</span></a>`;
+function updateGlobalContext() {
+  const snapshot = state.dashboard?.snapshot ?? state.queue?.snapshot;
+  if (!snapshot) {
+    $.globalSnapshot.textContent = "Belum ada snapshot";
+    $.globalSnapshot.className = "context-badge";
+    return;
   }
-  const label = row.needsReview || row.contactCount > 1 ? "Cek nomor" : "Belum ada";
-  const title = row.needsReview ? "Customer punya lebih dari satu nomor; tentukan PIC utama dahulu" : "Nomor WhatsApp customer belum ditemukan";
-  return `<span class="whatsapp-unavailable" title="${escapeHtml(title)}">${label}</span>`;
+  const freshness = snapshot.freshness?.status ?? snapshot.freshness;
+  $.globalSnapshot.textContent = `${formatDateOnly(snapshot.snapshotDate)} · ${freshness}`;
+  $.globalSnapshot.className = `context-badge${freshness === "STALE" ? " is-stale" : ""}`;
 }
 
-function render() {
-  const summary = summarize();
-  els.totalBalance.textContent = `Rp ${compact.format(summary.total).replace(/^Rp\s?/, "")}`;
-  els.openCount.textContent = `${summary.count} invoice`;
-  els.overdueBalance.textContent = `Rp ${compact.format(summary.overdueBalance).replace(/^Rp\s?/, "")}`;
-  els.overdueCount.textContent = `${summary.overdueCount} invoice`;
-  els.upcomingBalance.textContent = `Rp ${compact.format(summary.upcomingBalance).replace(/^Rp\s?/, "")}`;
-  els.upcomingCount.textContent = `${summary.upcomingCount} invoice`;
-  els.futureBalance.textContent = `Rp ${compact.format(summary.futureBalance).replace(/^Rp\s?/, "")}`;
-  els.futureCount.textContent = `${summary.futureCount} invoice`;
+function kpi(label, amount, note) {
+  return element("article", { className: "kpi-card" }, [
+    element("div", { className: "kpi-label", text: label }),
+    element("div", { className: "kpi-value", text: formatMoney(amount) }),
+    element("div", { className: "kpi-note", text: note }),
+  ]);
+}
 
-  els.agingTrack.replaceChildren(...order.map((key) => {
-    const item = summary.byBucket[key];
-    const button = document.createElement("button");
-    button.type = "button";
-    button.style.background = palette[key].color;
-    button.style.flex = Math.max(item.balance, summary.total * .008);
-    button.title = `${palette[key].label}: ${rupiah.format(item.balance)}`;
-    button.setAttribute("aria-label", button.title);
-    button.addEventListener("click", () => setBucket(key));
-    return button;
-  }));
-
-  els.agingList.replaceChildren(...order.map((key) => {
-    const item = summary.byBucket[key];
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = `aging-item${activeBucket === key ? " is-active" : ""}`;
-    button.innerHTML = `<span class="aging-label"><span class="aging-dot" style="background:${palette[key].color}"></span>${palette[key].short}</span><span class="aging-number">${rupiah.format(item.balance).replace(",00", "")} · ${item.count}</span>`;
-    button.addEventListener("click", () => setBucket(key));
-    return button;
-  }));
-
-  const query = els.searchInput.value.trim().toLowerCase();
-  const visible = rows
-    .filter((row) => {
-      if (activeGroup === "overdue" && !row.bucket.startsWith("overdue")) return false;
-      if (activeGroup === "upcoming" && !["today", "due1", "due1to2"].includes(row.bucket)) return false;
-      if (activeBucket && row.bucket !== activeBucket) return false;
-      return !query || `${row.invoice} ${row.customer}`.toLowerCase().includes(query);
-    })
-    .sort((a, b) => (a.days ?? 99999) - (b.days ?? 99999) || b.balance - a.balance);
-
-  els.invoiceBody.replaceChildren(...visible.slice(0, rowLimit).map((row) => {
-    const tr = document.createElement("tr");
-    const style = palette[row.bucket];
-    tr.innerHTML = `<td class="invoice-id">#${escapeHtml(row.invoice)}</td><td><span class="customer-cell"><span class="avatar">${escapeHtml(initials(row.customer))}</span>${escapeHtml(row.customer)}</span></td><td>${row.dueDate ? dateFormat.format(row.dueDate) : "—"}</td><td><span class="status-pill" style="color:${style.tone};background:${style.bg}">${escapeHtml(humanPosition(row))}</span></td><td>${whatsappCell(row)}</td><td class="align-right balance">${rupiah.format(row.balance).replace(",00", "")}</td>`;
+function renderDashboard() {
+  const data = state.dashboard;
+  clear($.dashboardContext, snapshotContext(data?.snapshot));
+  if (!data || data.status === "NO_ACTIVE_SNAPSHOT") {
+    $.noSnapshotState.hidden = false;
+    $.dashboardContent.hidden = true;
+    updateGlobalContext();
+    return;
+  }
+  $.noSnapshotState.hidden = true;
+  $.dashboardContent.hidden = false;
+  const summary = data.summary;
+  clear($.kpiGrid,
+    kpi("Total Outstanding", summary.totalOutstanding, `${summary.counts.activeInvoiceCount} invoice · ${summary.counts.activeCustomerCount} customer`),
+    kpi("Not Yet Due", summary.notYetDueOutstanding, `${summary.counts.aging.notYetDue} invoice`),
+    kpi("Due Today", summary.dueTodayOutstanding, `${summary.counts.aging.dueToday} invoice`),
+    kpi("Overdue", summary.overdueOutstanding, `${summary.counts.overdueInvoiceCount} invoice`),
+    kpi("Aging 1–30", summary.aging.overdue1To30, `${summary.counts.aging.overdue1To30} invoice`),
+    kpi("Aging 31–60", summary.aging.overdue31To60, `${summary.counts.aging.overdue31To60} invoice`),
+    kpi("Aging 61–90", summary.aging.overdue61To90, `${summary.counts.aging.overdue61To90} invoice`),
+    kpi("Aging >90", summary.aging.overdueGt90, `${summary.counts.aging.overdueGt90} invoice`),
+  );
+  clear($.customerRows, ...data.customers.map((customer) => {
+    const tr = element("tr");
+    tr.append(
+      element("td", { text: String(customer.priorityRank) }),
+      element("td", {}, element("button", { type: "button", className: "customer-link",
+        text: customer.displayName ? `${customer.displayName} (${customer.customerId})` : customer.customerId,
+        onclick: () => openCustomer(customer.customerId, customer.displayName) })),
+      element("td", { text: String(customer.invoiceCount) }),
+      element("td", { text: formatMoney(customer.totalOutstanding) }),
+      element("td", { text: formatMoney(customer.overdueOutstanding) }),
+      element("td", { text: customer.oldestOverdueDays === null ? "—" : `${customer.oldestOverdueDays} hari` }),
+      element("td", {}, element("button", { type: "button", className: "text-button", text: "Lihat invoice",
+        onclick: () => openCustomer(customer.customerId, customer.displayName) })),
+    );
     return tr;
   }));
-
-  const filterLabel = activeBucket ? palette[activeBucket].label : activeGroup === "overdue" ? "Semua yang sudah lewat jatuh tempo" : activeGroup === "upcoming" ? "Jatuh tempo dalam 14 hari" : "";
-  els.activeFilter.hidden = !filterLabel;
-  els.activeFilter.textContent = filterLabel ? `Filter aktif: ${filterLabel}` : "";
-  els.tableTitle.textContent = filterLabel || "Semua piutang terbuka";
-  els.tableCount.textContent = `Menampilkan ${Math.min(visible.length, rowLimit)} dari ${visible.length} invoice`;
-  els.showMore.hidden = visible.length <= rowLimit;
+  updateGlobalContext();
 }
 
-function escapeHtml(value) {
-  return String(value).replace(/[&<>'"]/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "'": "&#39;", '"': "&quot;" }[char]));
+async function refreshDashboard() {
+  state.dashboard = await api.dashboard();
+  renderDashboard();
 }
 
-function setBucket(bucket) {
-  activeBucket = activeBucket === bucket ? null : bucket;
-  activeGroup = null;
-  rowLimit = 8;
-  render();
-  document.querySelector(".table-panel").scrollIntoView({ behavior: "smooth", block: "start" });
+function queueItem(item, verification = false) {
+  const checked = state.selectedFollowUps.has(item.invoiceId);
+  const checkbox = element("input", { type: "checkbox", value: item.invoiceId, "aria-label": `Pilih invoice ${item.invoiceId}` });
+  checkbox.checked = checked;
+  checkbox.addEventListener("change", () => toggleFollowUpSelection(item, checkbox.checked));
+  return element("article", { className: `queue-item${item.lateFollowUp || item.verificationLate ? " is-late" : ""}${verification ? " is-verification" : ""}` }, [
+    checkbox,
+    element("div", {}, [
+      element("div", { className: "queue-title", text: `${item.invoiceId} · ${item.customerId}` }),
+      element("div", { className: "queue-meta",
+        text: `${formatMoney(item.outstanding)} · Due ${formatDateOnly(item.dueDate)} · Aging ${item.agingDays} hari · ${formatOutcome(item.latestResult)}` }),
+      element("div", { className: "queue-meta",
+        text: verification
+          ? `Next Check: ${item.nextCheckDate ? formatDateOnly(item.nextCheckDate) : "tidak ada"}`
+          : `Next Follow-Up: ${item.nextFollowUpDate ? formatDateOnly(item.nextFollowUpDate) : "belum ada"}` }),
+    ]),
+    element("div", { className: "queue-state", text: stateLabel(item) }),
+  ]);
 }
 
-function setGroup(group) {
-  activeGroup = activeGroup === group ? null : group;
-  activeBucket = null;
-  rowLimit = 8;
-  render();
+function renderQueue() {
+  const data = state.queue;
+  clear($.followupContext, snapshotContext(data?.snapshot));
+  if (!data || data.status === "NO_ACTIVE_SNAPSHOT") {
+    $.followupNoSnapshot.hidden = false;
+    $.followupContent.hidden = true;
+    updateGlobalContext();
+    return;
+  }
+  $.followupNoSnapshot.hidden = true;
+  $.followupContent.hidden = false;
+  $.customerQueueCount.textContent = String(data.queue.length);
+  $.verificationQueueCount.textContent = String(data.needsVerificationQueue.length);
+  clear($.customerQueue, ...(data.queue.length ? data.queue.map((item) => queueItem(item)) :
+    [element("p", { className: "muted", text: "Tidak ada customer follow-up yang jatuh tempo." })]));
+  clear($.verificationQueue, ...(data.needsVerificationQueue.length ? data.needsVerificationQueue.map((item) => queueItem(item, true)) :
+    [element("p", { className: "muted", text: "Tidak ada verifikasi ERP yang jatuh tempo." })]));
+  const scheduled = [...data.notCurrentlyDue, ...data.verificationNotCurrentlyDue];
+  clear($.scheduledQueue, ...(scheduled.length ? scheduled.map((item) => queueItem(item, item.needsVerification)) :
+    [element("p", { className: "muted", text: "Tidak ada item terjadwal." })]));
+  renderFollowUpSelection();
+  renderCorrectionPanel();
+  updateGlobalContext();
 }
 
-function showToast(message, isError = false) {
-  els.toast.textContent = message;
-  els.toast.className = `toast is-visible${isError ? " is-error" : ""}`;
-  clearTimeout(showToast.timer);
-  showToast.timer = setTimeout(() => { els.toast.className = "toast"; }, 4200);
+async function refreshQueue() {
+  state.queue = await api.followUpQueue();
+  state.selectedFollowUps.clear();
+  renderQueue();
 }
 
-async function parseXlsx(file) {
-  if (!window.JSZip) throw new Error("Pembaca Excel belum siap.");
-  if (file.size > 10 * 1024 * 1024) throw new Error("Ukuran file lebih dari 10 MB.");
-  const zip = await JSZip.loadAsync(await file.arrayBuffer());
-  const workbookXml = await zip.file("xl/workbook.xml")?.async("string");
-  const relsXml = await zip.file("xl/_rels/workbook.xml.rels")?.async("string");
-  if (!workbookXml || !relsXml) throw new Error("Struktur file Excel tidak dikenali.");
-  const xml = (text) => new DOMParser().parseFromString(text, "application/xml");
-  const firstSheet = xml(workbookXml).querySelector("sheet");
-  const relationshipId = firstSheet?.getAttribute("r:id");
-  const relationship = [...xml(relsXml).querySelectorAll("Relationship")].find((node) => node.getAttribute("Id") === relationshipId);
-  const target = relationship?.getAttribute("Target")?.replace(/^\//, "") || "worksheets/sheet1.xml";
-  const sheetPath = target.startsWith("xl/") ? target : `xl/${target}`;
-  const sheetXml = await zip.file(sheetPath)?.async("string");
-  if (!sheetXml) throw new Error("Sheet pertama tidak bisa dibaca.");
+function toggleFollowUpSelection(item, checked) {
+  if (checked) {
+    const existingCustomer = [...state.selectedFollowUps.values()][0]?.customerId;
+    if (existingCustomer && existingCustomer !== item.customerId) {
+      showToast("Satu aktivitas hanya dapat memilih invoice dari customer yang sama.", true);
+      renderQueue();
+      return;
+    }
+    state.selectedFollowUps.set(item.invoiceId, item);
+  } else state.selectedFollowUps.delete(item.invoiceId);
+  renderQueue();
+}
 
-  const sharedXml = await zip.file("xl/sharedStrings.xml")?.async("string");
-  const shared = sharedXml ? [...xml(sharedXml).querySelectorAll("si")].map((node) => [...node.querySelectorAll("t")].map((textNode) => textNode.textContent).join("")) : [];
-  const matrix = [...xml(sheetXml).querySelectorAll("sheetData row")].map((rowNode) => {
-    const row = [];
-    [...rowNode.querySelectorAll("c")].forEach((cell) => {
-      const ref = cell.getAttribute("r") || "A1";
-      const letters = ref.match(/[A-Z]+/i)?.[0] || "A";
-      const column = [...letters.toUpperCase()].reduce((sum, char) => sum * 26 + char.charCodeAt(0) - 64, 0) - 1;
-      const type = cell.getAttribute("t");
-      const raw = cell.querySelector("v")?.textContent ?? "";
-      if (type === "s") row[column] = shared[Number(raw)] ?? "";
-      else if (type === "inlineStr") row[column] = [...cell.querySelectorAll("t")].map((node) => node.textContent).join("");
-      else row[column] = raw !== "" && Number.isFinite(Number(raw)) ? Number(raw) : raw;
+function populateOutcomeSelect(select) {
+  clear(select, ...FOLLOW_UP_OUTCOMES.map((value) => option(value, OUTCOME_LABELS[value])));
+}
+
+function configureResultFields(container) {
+  const select = container.querySelector('[name="outcome"]');
+  if (!select) return;
+  const update = () => {
+    const outcome = select.value;
+    const promiseInput = container.querySelector('[name="promiseDate"]');
+    const noteInput = container.querySelector('[name="note"]');
+    const nextInput = container.querySelector('[name="nextFollowUpDate"]');
+    const continuedInput = container.querySelector('[name="continuedActionRequired"]');
+    const isDisputeOrOther = ["DISPUTE_ISSUE","OTHER"].includes(outcome);
+    const continued = continuedInput?.checked === true;
+    container.querySelectorAll(".promise-field").forEach((node) => { node.hidden = outcome !== "PROMISE_TO_PAY"; });
+    container.querySelectorAll(".check-field").forEach((node) => { node.hidden = outcome !== "CLAIMED_PAID"; });
+    container.querySelectorAll(".continued-field").forEach((node) => { node.hidden = !isDisputeOrOther; });
+    container.querySelectorAll(".next-field").forEach((node) => {
+      node.hidden = !isDisputeOrOther || !continued;
     });
-    return row;
+    if (promiseInput) promiseInput.required = outcome === "PROMISE_TO_PAY";
+    if (noteInput) noteInput.required = isDisputeOrOther;
+    if (nextInput) nextInput.required = isDisputeOrOther && continued;
+  };
+  select.addEventListener("change", update);
+  container.querySelector('[name="continuedActionRequired"]')?.addEventListener("change", update);
+  update();
+}
+
+function resultFields(prefix = "") {
+  const outcome = element("select", { name: "outcome", required: true });
+  populateOutcomeSelect(outcome);
+  const wrap = element("div", { className: "form-grid", dataset: { resultPrefix: prefix } }, [
+    element("label", { text: "Hasil" }, outcome),
+    element("label", { className: "result-note", text: "Catatan" }, element("textarea", { name: "note", rows: "2" })),
+    element("label", { className: "promise-field", text: "Promise Date", hidden: true }, element("input", { name: "promiseDate", type: "date" })),
+    element("label", { className: "check-field", text: "Next Check Date", hidden: true }, element("input", { name: "nextCheckDate", type: "date" })),
+    element("label", { className: "continued-field checkbox-row", hidden: true }, [
+      element("input", { name: "continuedActionRequired", type: "checkbox" }), document.createTextNode(" Perlu tindakan lanjutan"),
+    ]),
+    element("label", { className: "next-field", text: "Next Follow-Up", hidden: true }, element("input", { name: "nextFollowUpDate", type: "date" })),
+  ]);
+  configureResultFields(wrap);
+  return wrap;
+}
+
+function readResult(container) {
+  return buildResultInput({
+    outcome: container.querySelector('[name="outcome"]').value,
+    note: container.querySelector('[name="note"]')?.value,
+    promiseDate: container.querySelector('[name="promiseDate"]')?.value,
+    nextCheckDate: container.querySelector('[name="nextCheckDate"]')?.value,
+    continuedActionRequired: container.querySelector('[name="continuedActionRequired"]')?.checked,
+    nextFollowUpDate: container.querySelector('[name="nextFollowUpDate"]')?.value,
+  });
+}
+
+function renderFollowUpSelection() {
+  const items = [...state.selectedFollowUps.values()];
+  clear($.selectedInvoices, ...items.map((item) => element("span", { className: "selection-chip", text: item.invoiceId })));
+  $.defaultResultFields.disabled = items.length === 0;
+  $.recordFollowUpButton.disabled = items.length === 0;
+  clear($.overrideFields, ...items.map((item) => {
+    const enabled = element("input", { type: "checkbox", className: "override-toggle" });
+    const fields = resultFields(item.invoiceId);
+    fields.hidden = true;
+    enabled.addEventListener("change", () => { fields.hidden = !enabled.checked; });
+    return element("details", { className: "override-card" }, [
+      element("summary", {}, [enabled, document.createTextNode(` Override khusus ${item.invoiceId}`)]),
+      fields,
+    ]);
+  }));
+}
+
+function currentRecordPayload(proceed = false) {
+  const defaultResult = readResult($.defaultResultFields);
+  const overrides = [...$.overrideFields.querySelectorAll(".override-card")].flatMap((card) => {
+    const toggle = card.querySelector(".override-toggle");
+    if (!toggle.checked) return [];
+    const fields = card.querySelector("[data-result-prefix]");
+    return [{ invoiceId: fields.dataset.resultPrefix, ...readResult(fields) }];
+  });
+  return buildRecordPayload({
+    selectedInvoiceIds: [...state.selectedFollowUps.keys()],
+    defaultResult,
+    overrides,
+    proceed,
+  });
+}
+
+async function submitFollowUp(payload) {
+  setBusy($.recordFollowUpButton, true, "Menyimpan…");
+  try {
+    const result = await api.recordFollowUp(payload);
+    state.lastRecorded = result;
+    state.pendingWarningPayload = null;
+    state.selectedFollowUps.clear();
+    showToast("Follow-up berhasil dicatat. Queue dimuat ulang dari server.");
+    await refreshQueue();
+  } catch (error) {
+    if (error instanceof ApiError && error.code === "RECENT_FOLLOW_UP_WARNING") {
+      state.pendingWarningPayload = payload;
+      const warning = error.details ?? {};
+      clear($.warningDetails,
+        element("p", { text: `Business Date: ${formatDateOnly(warning.businessDate)}` }),
+        element("p", { text: `Invoice terdampak: ${(warning.warnedInvoiceIds ?? []).join(", ")}` }),
+        element("ul", {}, (warning.warnings ?? []).map((item) => element("li", {
+          text: `${item.invoiceId}: hasil efektif sebelumnya ${formatOutcome(item.effectiveOutcome)}`,
+        }))),
+      );
+      $.warningDialog.showModal();
+    } else handleError(error, "follow-up");
+  } finally {
+    setBusy($.recordFollowUpButton, false);
+    $.recordFollowUpButton.disabled = state.selectedFollowUps.size === 0;
+  }
+}
+
+function renderCorrectionPanel() {
+  if (!state.lastRecorded?.activityId) {
+    $.correctionPanel.hidden = true;
+    return;
+  }
+  $.correctionPanel.hidden = false;
+  const select = $.correctionForm.elements.invoiceId;
+  clear(select, ...state.lastRecorded.invoiceIds.map((id) => option(id, id)));
+}
+
+async function loadSession() {
+  try {
+    state.session = await api.session();
+    $.authState.hidden = true;
+    $.authenticatedApp.hidden = false;
+    $.sessionRole.textContent = state.session.user.role;
+    await Promise.all([refreshDashboard(), refreshQueue()]);
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 401) showAuthState("UNAUTHENTICATED");
+    else handleError(error);
+  }
+}
+
+async function openCustomer(customerId, displayName) {
+  showScreen("customer");
+  $.customerTitle.textContent = displayName ? `${displayName} · ${customerId}` : customerId;
+  try {
+    const [invoices, contact] = await Promise.all([api.customerInvoices(customerId), api.contact(customerId)]);
+    state.customer = { customerId, invoices, contact, selected: new Set(), preview: null };
+    renderCustomer();
+  } catch (error) { handleError(error); }
+}
+
+function renderCustomer() {
+  const current = state.customer;
+  if (!current) return;
+  clear($.customerContext, snapshotContext(current.invoices.snapshot));
+  clear($.customerInvoiceRows, ...current.invoices.invoices.map((invoice) => {
+    const checkbox = element("input", { type: "checkbox", "aria-label": `Pilih ${invoice.invoiceId}` });
+    checkbox.checked = current.selected.has(invoice.invoiceId);
+    checkbox.addEventListener("change", () => {
+      checkbox.checked ? current.selected.add(invoice.invoiceId) : current.selected.delete(invoice.invoiceId);
+      current.preview = null;
+      $.whatsappPreview.hidden = true;
+    });
+    const tr = element("tr");
+    tr.append(
+      element("td", {}, checkbox), element("td", { text: invoice.invoiceId }),
+      element("td", { text: formatDateOnly(invoice.invoiceDate) }), element("td", { text: formatDateOnly(invoice.dueDate) }),
+      element("td", { text: formatMoney(invoice.outstanding) }), element("td", { text: `${invoice.agingDays} hari` }),
+      element("td", { text: invoice.agingBucket }),
+    );
+    return tr;
+  }));
+  renderContact();
+}
+
+function renderContact() {
+  const result = state.customer.contact;
+  const contact = result.contact;
+  clear($.contactDisplay, ...(contact ? [
+    element("div", { className: "contact-fact" }, [element("strong", { text: "PIC" }), element("span", { text: contact.picName ?? "—" })]),
+    element("div", { className: "contact-fact" }, [element("strong", { text: "Phone" }), element("span", { text: contact.phoneE164 })]),
+    element("div", { className: "contact-fact" }, [element("strong", { text: "Version" }), element("span", { text: String(contact.version) })]),
+  ] : [element("p", { className: "muted", text: "Nomor WhatsApp belum tersedia." })]));
+  const canEdit = state.session.capabilities.includes("CONTACT_EDIT");
+  $.toggleContactForm.hidden = !canEdit;
+  if (contact) {
+    $.contactForm.elements.picName.value = contact.picName ?? "";
+    $.contactForm.elements.phone.value = contact.phoneE164;
+  }
+}
+
+async function previewWhatsApp() {
+  const current = state.customer;
+  if (!current?.selected.size) return showToast("Pilih minimal satu invoice untuk preview.", true);
+  setBusy($.whatsappPreviewButton, true, "Memuat preview…");
+  try {
+    const preview = await api.whatsappPreview({
+      selectedInvoiceIds: [...current.selected],
+      expectedSnapshotId: current.invoices.snapshot.snapshotId,
+      expectedActiveRevision: current.invoices.snapshot.activeRevision,
+    });
+    current.preview = preview;
+    renderWhatsAppPreview();
+  } catch (error) {
+    current.preview = null;
+    $.whatsappPreview.hidden = true;
+    handleError(error, "whatsapp");
+  } finally { setBusy($.whatsappPreviewButton, false); }
+}
+
+function renderWhatsAppPreview() {
+  const preview = state.customer.preview;
+  if (!preview) return;
+  $.whatsappPreview.hidden = false;
+  const draft = element("textarea", { rows: "4", placeholder: "Draft opsional — ditulis manual, bukan AI" });
+  const open = element("button", { type: "button", className: "button button-primary", text: "Buka WhatsApp" });
+  open.disabled = !preview.shortcutEligible;
+  open.addEventListener("click", async () => {
+    setBusy(open, true, "Memvalidasi ulang…");
+    try {
+      const result = await api.whatsappLink({
+        selectedInvoiceIds: preview.invoices.map((invoice) => invoice.invoiceId),
+        expectedSnapshotId: preview.snapshotId,
+        expectedActiveRevision: preview.activeRevision,
+        expectedContactVersionId: preview.contactVersionId,
+        draft: draft.value,
+      });
+      window.open(result.url, "_blank", "noopener,noreferrer");
+      showToast("WhatsApp dibuka manual. Kembali ke Pantau Piutang untuk mencatat hasil aktual.");
+    } catch (error) {
+      state.customer.preview = null;
+      $.whatsappPreview.hidden = true;
+      handleError(error, "whatsapp");
+    } finally { setBusy(open, false); }
+  });
+  clear($.whatsappPreview, element("div", { className: "preview-card" }, [
+    element("strong", { text: preview.customerDisplayName ? `${preview.customerDisplayName} · ${preview.customerId}` : preview.customerId }),
+    element("span", { text: `PIC: ${preview.picName ?? "—"} · Phone: ${preview.displayPhone ?? "tidak tersedia"}` }),
+    element("span", { text: `Snapshot Date ${formatDateOnly(preview.snapshotDate)} · ${preview.freshness.status}` }),
+    element("ul", { className: "preview-invoices" }, preview.invoices.map((invoice) =>
+      element("li", { text: `${invoice.invoiceId} · ${formatMoney(invoice.outstanding)}` }))),
+    element("strong", { text: `Total dipilih: ${formatMoney(preview.totalSelectedOutstanding)}` }),
+    ...(preview.shortcutEligible ? [] : [element("div", { className: "danger-box", text: "Nomor WhatsApp belum tersedia / tidak valid." })]),
+    element("label", { text: "Draft pesan opsional" }, draft),
+    open,
+    element("small", { className: "muted", text: "Membuka WhatsApp tidak menandai follow-up selesai." }),
+  ]));
+}
+
+function setImportState(value) {
+  state.importState = value;
+  $.importStateBadge.textContent = value;
+  $.importStateBadge.className = `state-badge${["REJECTED","ERROR"].includes(value) ? " is-error" : ["ACCEPTED","NO_OP"].includes(value) ? " is-success" : value === "CONFIRMATION_REQUIRED" ? " is-warning" : ""}`;
+}
+
+function renderImportPreview(preview) {
+  state.preparedImport = preview;
+  $.importResult.hidden = false;
+  if (preview.candidateStatus === "IDEMPOTENT_NO_OP") {
+    setImportState("NO_OP");
+    clear($.importResult,
+      element("h2", { text: "Tidak ada perubahan" }),
+      element("p", { text: "File merepresentasikan business content yang sama dengan snapshot aktif pada tanggal tersebut. Tidak ada snapshot baru dibuat." }),
+    );
+    return;
+  }
+  const revised = preview.revisedSnapshotConfirmationRequired;
+  const exportRange = preview.exportRangeConfirmationRequired;
+  setImportState(revised || exportRange ? "CONFIRMATION_REQUIRED" : "PREPARED");
+  const revisedAck = element("input", { type: "checkbox" });
+  const exportAck = element("input", { type: "checkbox" });
+  const confirm = element("button", { type: "button", className: "button button-primary", text: "Konfirmasi & Aktifkan Snapshot" });
+  const refreshDisabled = () => {
+    confirm.disabled = confirm.dataset.invalidated === "true" ||
+      (revised && !revisedAck.checked) || (exportRange && !exportAck.checked);
+  };
+  revisedAck.addEventListener("change", refreshDisabled);
+  exportAck.addEventListener("change", refreshDisabled);
+  confirm.addEventListener("click", async () => {
+    setImportState("ACTIVATING");
+    setBusy(confirm, true, "Mengaktifkan…");
+    try {
+      await api.confirmImport(preview.importAttemptId, {
+        preparedSnapshotId: preview.preparedSnapshotId,
+        revisedSnapshotConfirmed: revisedAck.checked,
+        exportRangeConfirmed: exportAck.checked,
+      });
+      setImportState("ACCEPTED");
+      clear($.importResult, element("h2", { text: "Snapshot berhasil diaktifkan" }),
+        element("p", { text: "Dashboard akan dimuat ulang dari active snapshot authoritative." }));
+      await Promise.all([refreshDashboard(), refreshQueue()]);
+      showScreen("dashboard");
+      showToast("Snapshot ACCEPTED dan dashboard sudah diperbarui.");
+    } catch (error) {
+      const confirmationRequired = error instanceof ApiError &&
+        ["REVISED_CONFIRMATION_REQUIRED","EXPORT_RANGE_CONFIRMATION_REQUIRED"].includes(error.code);
+      const invalidated = error instanceof ApiError &&
+        ["STALE_IMPORT_BASELINE","ACTIVATION_CONFLICT","PREPARED_IMPORT_ALREADY_FINALIZED"].includes(error.code);
+      if (invalidated) {
+        confirm.dataset.invalidated = "true";
+        state.preparedImport = null;
+      }
+      setImportState(confirmationRequired ? "CONFIRMATION_REQUIRED" : invalidated ? "STALE" : "ERROR");
+      handleError(error, "import");
+    } finally { setBusy(confirm, false); refreshDisabled(); }
+  });
+  const summary = preview.reconciliationSummary;
+  clear($.importResult,
+    element("h2", { text: `Preview ${formatClassification(preview.classification)}` }),
+    element("div", { className: "result-grid" }, [
+      element("div", { className: "result-stat" }, [element("span", { text: "Snapshot Date" }), element("strong", { text: formatDateOnly(preview.snapshotDate) })]),
+      element("div", { className: "result-stat" }, [element("span", { text: "Candidate / version" }), element("strong", { text: `${preview.preparedSnapshotId} / v${preview.preparedVersion}` })]),
+      element("div", { className: "result-stat" }, [element("span", { text: "Validation" }), element("strong", { text: `${preview.validationSummary.fatalCount} fatal · ${preview.validationSummary.warningCount} warning` })]),
+      element("div", { className: "result-stat" }, [element("span", { text: "Reconciliation" }), element("strong", { text: `${summary.findingCount} finding` })]),
+    ]),
+    element("ul", { className: "issue-list" }, Object.entries(summary.countsByType ?? {}).map(([type,count]) =>
+      element("li", { text: `${type}: ${count}` }))),
+    ...(revised ? [element("label", { className: "warning-box checkbox-row" }, [revisedAck,
+      document.createTextNode(" Saya memahami ini adalah revised snapshot untuk Snapshot Date yang sama.")])] : []),
+    ...(exportRange ? [element("label", { className: "warning-box checkbox-row" }, [exportAck,
+      document.createTextNode(` Saya mengonfirmasi export range 01 Mei 2025 → ${formatDateOnly(preview.snapshotDate)}.`)])] : []),
+    confirm,
+  );
+  refreshDisabled();
+}
+
+function renderImportRejection(error) {
+  setImportState("REJECTED");
+  const issues = error.details?.issues ?? [];
+  $.importResult.hidden = false;
+  clear($.importResult,
+    element("h2", { text: "Import ditolak" }),
+    element("p", { className: "danger-box", text: "Tidak ada data aktif yang berubah." }),
+    element("p", { text: error.message }),
+    element("ul", { className: "issue-list" }, issues.slice(0, 30).map((issue) =>
+      element("li", { text: [issue.code, issue.field, issue.sourceRowNumber ? `row ${issue.sourceRowNumber}` : null].filter(Boolean).join(" · ") }))),
+  );
+}
+
+function registerEvents() {
+  document.querySelectorAll("[data-screen]").forEach((button) => button.addEventListener("click", () => showScreen(button.dataset.screen)));
+  document.querySelectorAll("[data-screen-target]").forEach((button) => button.addEventListener("click", () => showScreen(button.dataset.screenTarget)));
+  $.retrySession.addEventListener("click", loadSession);
+  $.backToDashboard.addEventListener("click", () => showScreen("dashboard"));
+  $.clearFollowUpSelection.addEventListener("click", () => { state.selectedFollowUps.clear(); renderQueue(); });
+  populateOutcomeSelect($.defaultResultFields.querySelector('[name="outcome"]'));
+  configureResultFields($.defaultResultFields);
+
+  $.followUpForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    try { await submitFollowUp(currentRecordPayload(false)); }
+    catch (error) { handleError(error, "follow-up"); }
+  });
+  $.proceedWarningButton.addEventListener("click", async () => {
+    const payload = state.pendingWarningPayload;
+    $.warningDialog.close();
+    if (payload) await submitFollowUp({ ...payload, proceedAfterRecentWarning: true });
   });
 
-  const headerIndex = matrix.findIndex((row) => row.some((value) => String(value).toLowerCase() === "fcnoinv"));
-  if (headerIndex < 0) throw new Error("Kolom fcnoinv tidak ditemukan. Pastikan format file sama dengan contoh.");
-  const headers = matrix[headerIndex].map((value) => String(value ?? "").trim().toLowerCase());
-  const required = ["fcnoinv", "fckdcust", "fdjt", "fnsaldo"];
-  const missing = required.filter((name) => !headers.includes(name));
-  if (missing.length) throw new Error(`Kolom wajib belum ada: ${missing.join(", ")}.`);
-
-  const parsed = matrix.slice(headerIndex + 1).map((cells) => Object.fromEntries(headers.map((header, index) => [header, cells[index]])))
-    .filter((row) => row.fcnoinv && Number(row.fnsaldo) > 0)
-    .map(normalizeRow);
-  if (!parsed.length) throw new Error("Tidak ada invoice dengan saldo terbuka di file ini.");
-  return parsed;
-}
-
-async function handleFile(file) {
-  if (!file) return;
-  try {
-    showToast("Sedang membaca dan mengecek file…");
-    const parsed = await parseXlsx(file);
-    showToast("File valid. Menyimpan snapshot ke database…");
-    const response = await fetch("/api/import", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ fileName: file.name, rows: parsed }),
-    });
-    const result = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(result.error || "Database belum bisa menyimpan data.");
-    rows = (result.rows ?? []).map(normalizeRow).filter((row) => row.invoice && row.balance > 0);
-    activeBucket = null;
-    activeGroup = null;
-    rowLimit = 8;
-    els.searchInput.value = "";
-    els.dataStamp.textContent = `${file.name} · tersimpan di D1`;
-    render();
-    showToast(`${rows.length} invoice bersaldo terbuka berhasil disimpan.`);
-  } catch (error) {
-    showToast(error.message || "File belum bisa diproses.", true);
-  } finally {
-    els.fileInput.value = "";
-  }
-}
-
-function openPicker() { els.fileInput.click(); }
-els.uploadButton.addEventListener("click", openPicker);
-els.dropZone.addEventListener("click", openPicker);
-els.fileInput.addEventListener("change", () => handleFile(els.fileInput.files[0]));
-els.searchInput.addEventListener("input", () => { rowLimit = 8; render(); });
-els.resetFilter.addEventListener("click", () => { activeBucket = null; activeGroup = null; els.searchInput.value = ""; rowLimit = 8; render(); });
-els.showMore.addEventListener("click", () => { rowLimit += 20; render(); });
-document.querySelectorAll(".kpi-card[data-filter]").forEach((card) => card.addEventListener("click", () => setGroup(card.dataset.filter)));
-["dragenter", "dragover"].forEach((eventName) => els.dropZone.addEventListener(eventName, (event) => { event.preventDefault(); els.dropZone.classList.add("is-dragging"); }));
-["dragleave", "drop"].forEach((eventName) => els.dropZone.addEventListener(eventName, (event) => { event.preventDefault(); els.dropZone.classList.remove("is-dragging"); }));
-els.dropZone.addEventListener("drop", (event) => handleFile(event.dataTransfer.files[0]));
-
-async function initialize() {
-  try {
-    const response = await fetch("/api/invoices", { headers: { accept: "application/json" } });
-    const result = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(result.error || "Database belum bisa dibaca.");
-    rows = (result.rows ?? []).map(normalizeRow).filter((row) => row.invoice && row.balance > 0);
-    if (result.meta) {
-      const updated = new Date(result.meta.importedAt).toLocaleString("id-ID", { dateStyle: "medium", timeStyle: "short" });
-      els.dataStamp.textContent = `${result.meta.fileName} · ${updated}`;
-    } else {
-      els.dataStamp.textContent = "Belum ada upload · D1 siap";
-    }
-  } catch (error) {
-    console.error(error);
-    els.dataStamp.textContent = "Mode contoh · database belum tersambung";
-    showToast(error.message || "Database belum bisa dibaca.", true);
-  }
-  if (!rows.length) {
-    const response = await fetch("sample-data.json");
-    rows = (await response.json()).map(normalizeRow).filter((row) => row.balance > 0);
-  }
-  render();
-}
-
-function registerWebMcp() {
-  const context = document.modelContext;
-  if (!context?.registerTool) return;
-  const controller = new AbortController();
-  context.registerTool({
-    name: "filter_receivables",
-    title: "Filter piutang",
-    description: "Menampilkan kelompok piutang tertentu pada tabel utama.",
-    inputSchema: { type: "object", properties: { bucket: { type: "string", enum: ["all", ...order] } }, required: ["bucket"], additionalProperties: false },
-    annotations: { readOnlyHint: false, untrustedContentHint: false },
-    execute(input) {
-      const bucket = input?.bucket;
-      if (!["all", ...order].includes(bucket)) throw new Error("Kelompok tidak valid.");
-      activeBucket = bucket === "all" ? null : bucket;
-      activeGroup = null;
-      rowLimit = 8;
-      render();
-      return { filter: bucket, visibleInvoices: document.querySelectorAll("#invoiceBody tr").length };
-    },
-  }, { signal: controller.signal });
-  context.registerTool({
-    name: "import_customer_contacts",
-    title: "Import master kontak customer",
-    description: "Menyimpan daftar nomor WhatsApp customer yang sudah dinormalisasi ke database D1. Gunakan hanya untuk data master yang sudah ditinjau admin.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        seedVersion: { type: "string" },
-        contacts: {
-          type: "array",
-          maxItems: 2000,
-          items: {
-            type: "object",
-            properties: {
-              customer_name: { type: "string" },
-              customer_key: { type: "string" },
-              phones: { type: "array", items: { type: "string" }, minItems: 1 },
-              preferred_phone: { type: ["string", "null"] },
-              needs_review: { type: "boolean" },
-            },
-            required: ["customer_name", "customer_key", "phones", "needs_review"],
-            additionalProperties: false,
-          },
-        },
-      },
-      required: ["seedVersion", "contacts"],
-      additionalProperties: false,
-    },
-    annotations: { readOnlyHint: false, untrustedContentHint: false },
-    async execute(input) {
-      const response = await fetch("/api/admin/contacts", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(input),
+  clear($.correctionResultFields, resultFields("correction"));
+  $.correctionForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const button = event.submitter;
+    setBusy(button, true, "Menyimpan…");
+    try {
+      await api.correctFollowUp(state.lastRecorded.activityId, {
+        invoiceId: $.correctionForm.elements.invoiceId.value,
+        reason: $.correctionForm.elements.reason.value,
+        correctedResult: readResult($.correctionResultFields.firstElementChild),
       });
-      const result = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(result.error || "Kontak belum bisa disimpan.");
-      return result;
-    },
-  }, { signal: controller.signal });
+      showToast("Koreksi append-only berhasil disimpan.");
+      state.lastRecorded = null;
+      await refreshQueue();
+    } catch (error) { handleError(error, "correction"); }
+    finally { setBusy(button, false); }
+  });
+
+  $.importForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const form = new FormData($.importForm);
+    const file = form.get("file");
+    setImportState("UPLOADING");
+    setBusy($.prepareImportButton, true, "Upload & validasi…");
+    $.importResult.hidden = true;
+    try {
+      setImportState("VALIDATING");
+      const preview = await api.prepareImport({
+        file, snapshotDate: form.get("snapshotDate"), rangeStart: form.get("rangeStart"),
+        rangeEnd: form.get("rangeEnd"), rangeVerified: form.get("rangeVerified") === "on",
+      });
+      renderImportPreview(preview);
+    } catch (error) {
+      if (error instanceof ApiError && ["XLSX_INGESTION_FAILED","IMPORT_VALIDATION_REJECTED"].includes(error.code)) renderImportRejection(error);
+      else { setImportState("ERROR"); handleError(error, "import"); }
+    } finally { setBusy($.prepareImportButton, false); }
+  });
+
+  $.toggleContactForm.addEventListener("click", () => { $.contactForm.hidden = !$.contactForm.hidden; });
+  $.contactForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const button = event.submitter;
+    const form = new FormData($.contactForm);
+    setBusy(button, true, "Menyimpan…");
+    try {
+      await api.replaceContact(state.customer.customerId, {
+        picName: form.get("picName"), phone: form.get("phone"), changeReason: form.get("changeReason"),
+      });
+      state.customer.contact = await api.contact(state.customer.customerId);
+      $.contactForm.hidden = true;
+      renderContact();
+      showToast("Contact aktif berhasil diperbarui dari server.");
+    } catch (error) { handleError(error, "contact"); }
+    finally { setBusy(button, false); }
+  });
+  $.whatsappPreviewButton.addEventListener("click", previewWhatsApp);
 }
 
-initialize().then(registerWebMcp).catch(() => showToast("Data contoh belum bisa dimuat.", true));
+registerEvents();
+loadSession();

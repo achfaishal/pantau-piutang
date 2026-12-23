@@ -7,15 +7,29 @@
     "dev": "vite",
     "build": "vite build",
     "postbuild": "node build.mjs",
-    "db:generate": "drizzle-kit generate"
+    "db:generate": "drizzle-kit generate",
+    "test": "vitest run",
+    "test:db": "vitest run tests/persistence/sqlite-schema.test.js tests/persistence/migration-metadata.test.js",
+    "test:d1": "pnpm test:d1:adapter && pnpm test:d1:runtime",
+    "test:d1:adapter": "vitest run tests/persistence/d1-batch-atomicity.test.js tests/persistence/d1-chunked-import-staging.test.js",
+    "test:d1:runtime": "node tests/persistence/d1-compatibility.mjs",
+    "test:bundle": "node tests/server/bundled-worker-smoke.mjs",
+    "test:run": "vitest run",
+    "test:watch": "vitest",
+    "check": "tsc --project tsconfig.check.json",
+    "verify": "pnpm check && pnpm test",
+    "verify:persistence": "pnpm test:db && pnpm test:d1"
   },
   "devDependencies": {
     "@openai/sites-vite-plugin": "^0.2.0",
     "drizzle-kit": "^0.31.10",
     "typescript": "^7.0.2",
-    "vite": "^8.2.2"
+    "vite": "^8.2.2",
+    "vitest": "^5.0.1",
+    "wrangler": "4.34.0"
   },
   "dependencies": {
-    "drizzle-orm": "^0.45.2"
+    "drizzle-orm": "^0.45.2",
+    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
   }
 }

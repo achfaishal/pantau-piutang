@@ -3,114 +3,199 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="description" content="Pantau invoice jatuh tempo dan hubungi customer langsung melalui WhatsApp." />
+    <meta name="description" content="Pantau Piutang — konsol internal AR berbasis snapshot ERP." />
     <title>Pantau Piutang</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&amp;family=Manrope:wght@600;700;800&amp;display=swap" rel="stylesheet" />
     <link rel="stylesheet" href="/styles.css" />
   </head>
   <body>
     <div class="app-shell">
       <header class="topbar">
-        <a class="brand" href="#" aria-label="Pantau Piutang, beranda">
+        <a class="brand" href="#dashboard" aria-label="Pantau Piutang, dashboard">
           <span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></span>
           <span>Pantau<span>Piutang</span></span>
         </a>
-        <div class="topbar-actions">
-          <div class="data-stamp"><span class="pulse"></span><span id="dataStamp">Menghubungkan ke database…</span></div>
-          <button class="button button-primary" id="uploadButton" type="button">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m0 0 4.5 4.5M12 4 7.5 8.5M5 14v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4"/></svg>
-            Upload Excel
-          </button>
-          <input id="fileInput" type="file" accept=".xlsx" hidden />
+        <nav class="main-nav" aria-label="Navigasi utama">
+          <button type="button" data-screen="dashboard" class="nav-button is-active">Dashboard</button>
+          <button type="button" data-screen="followup" class="nav-button">Follow-Up</button>
+          <button type="button" data-screen="import" class="nav-button">Import ERP</button>
+        </nav>
+        <div class="session-summary">
+          <span id="sessionRole">Memeriksa sesi…</span>
+          <span id="globalSnapshot" class="context-badge">Belum ada konteks</span>
         </div>
       </header>
 
       <main>
-        <section class="intro-row">
+        <section id="authState" class="system-state" hidden>
           <div>
-            <p class="eyebrow">RINGKASAN PIUTANG</p>
-            <h1>Yang perlu dikejar,<br /><em>kelihatan jelas.</em></h1>
+            <p class="eyebrow">AKSES INTERNAL</p>
+            <h1 id="authTitle">Sesi diperlukan</h1>
+            <p id="authMessage">Masuk melalui identity provider organisasi untuk menggunakan Pantau Piutang.</p>
+            <p class="muted">Provider sign-in belum menjadi bagian repository ini. UI tidak membuat login atau user palsu.</p>
+            <button id="retrySession" class="button button-primary" type="button">Periksa sesi lagi</button>
           </div>
-          <p class="intro-copy">Saldo terbuka dikelompokkan otomatis berdasarkan tanggal jatuh tempo. Klik salah satu kelompok untuk melihat invoice-nya.</p>
         </section>
 
-        <section class="kpi-grid" aria-label="Ringkasan utama">
-          <article class="kpi-card kpi-dark">
-            <div class="kpi-label">Total piutang terbuka <span class="kpi-icon">↗</span></div>
-            <div class="kpi-value" id="totalBalance">Memuat…</div>
-            <div class="kpi-foot"><span id="openCount">— invoice</span><span class="mini-line" aria-hidden="true"></span></div>
-          </article>
-          <article class="kpi-card kpi-danger" data-filter="overdue">
-            <div class="kpi-label">Sudah lewat jatuh tempo <span class="kpi-icon">!</span></div>
-            <div class="kpi-value" id="overdueBalance">Memuat…</div>
-            <div class="kpi-foot"><span id="overdueCount">— invoice</span><span class="accent-pill">Perlu aksi</span></div>
-          </article>
-          <article class="kpi-card kpi-warning" data-filter="upcoming">
-            <div class="kpi-label">Jatuh tempo ≤ 14 hari <span class="kpi-icon">◷</span></div>
-            <div class="kpi-value" id="upcomingBalance">Memuat…</div>
-            <div class="kpi-foot"><span id="upcomingCount">— invoice</span><span>Segera</span></div>
-          </article>
-          <article class="kpi-card kpi-clean">
-            <div class="kpi-label">Belum jatuh tempo <span class="kpi-icon">✓</span></div>
-            <div class="kpi-value" id="futureBalance">Memuat…</div>
-            <div class="kpi-foot"><span id="futureCount">— invoice</span><span>Aman</span></div>
-          </article>
-        </section>
+        <div id="authenticatedApp" hidden>
+          <div id="globalAlert" class="alert" role="alert" hidden></div>
 
-        <section class="work-grid">
-          <article class="panel aging-panel">
-            <div class="panel-heading">
-              <div><p class="eyebrow">POSISI UMUR</p><h2>Peta jatuh tempo</h2></div>
-              <button class="text-button" id="resetFilter" type="button">Tampilkan semua</button>
+          <section id="dashboardScreen" class="screen">
+            <div class="page-heading">
+              <div><p class="eyebrow">RINGKASAN AUTHORITATIVE</p><h1>Dashboard piutang</h1></div>
+              <div id="dashboardContext" class="snapshot-context"></div>
             </div>
-            <div class="aging-track" id="agingTrack" aria-label="Distribusi saldo berdasarkan jatuh tempo"></div>
-            <div class="aging-list" id="agingList"></div>
-          </article>
+            <div id="noSnapshotState" class="empty-state" hidden>
+              <h2>Belum ada snapshot ERP aktif.</h2>
+              <p>Upload, validasi, dan konfirmasi data ERP terlebih dahulu.</p>
+              <button type="button" class="button button-primary" data-screen-target="import">Buka Import ERP</button>
+            </div>
+            <div id="dashboardContent" hidden>
+              <section id="kpiGrid" class="kpi-grid" aria-label="Ringkasan piutang"></section>
+              <section class="panel">
+                <div class="panel-heading">
+                  <div><p class="eyebrow">PRIORITAS CUSTOMER</p><h2>Urutan dari server</h2></div>
+                  <p class="muted">Tidak ada scoring atau sorting ulang di browser.</p>
+                </div>
+                <div class="table-wrap">
+                  <table>
+                    <thead><tr><th>#</th><th>Customer</th><th>Invoice</th><th>Total outstanding</th><th>Total overdue</th><th>Oldest overdue</th><th></th></tr></thead>
+                    <tbody id="customerRows"></tbody>
+                  </table>
+                </div>
+              </section>
+            </div>
+          </section>
 
-          <article class="panel import-panel">
-            <div class="upload-ornament" aria-hidden="true">
-              <svg viewBox="0 0 64 64"><path d="M18 8h21l11 11v37H18z"/><path d="M39 8v12h11M25 30h18M25 38h18M25 46h11"/></svg>
+          <section id="followupScreen" class="screen" hidden>
+            <div class="page-heading">
+              <div><p class="eyebrow">OPERASIONAL COLLECTION</p><h1>Follow-Up</h1></div>
+              <div id="followupContext" class="snapshot-context"></div>
             </div>
-            <div>
-              <p class="eyebrow">PERBARUI DATA</p>
-              <h2>Tarik file. Beres.</h2>
-              <p>Pakai file Excel dengan kolom yang sama. Setiap upload disimpan sebagai snapshot baru di database.</p>
+            <div id="followupNoSnapshot" class="empty-state" hidden>
+              <h2>Belum ada snapshot ERP aktif.</h2><p>Queue tersedia setelah snapshot dikonfirmasi.</p>
             </div>
-            <button class="drop-zone" id="dropZone" type="button">
-              <span class="drop-icon">＋</span>
-              <span><strong>Pilih atau tarik file .xlsx</strong><small>Maksimal 10 MB · tersimpan di D1</small></span>
-            </button>
-          </article>
-        </section>
+            <div id="followupContent" hidden>
+              <section class="queue-grid">
+                <article class="panel queue-panel">
+                  <div class="panel-heading"><div><p class="eyebrow">CUSTOMER FOLLOW-UP QUEUE</p><h2>Perlu dihubungi</h2></div><span id="customerQueueCount" class="count-badge"></span></div>
+                  <div id="customerQueue" class="queue-list"></div>
+                </article>
+                <article class="panel queue-panel verification-panel">
+                  <div class="panel-heading"><div><p class="eyebrow">NEEDS VERIFICATION QUEUE</p><h2>Verifikasi ke ERP</h2></div><span id="verificationQueueCount" class="count-badge"></span></div>
+                  <div id="verificationQueue" class="queue-list"></div>
+                </article>
+              </section>
+              <details class="panel scheduled-panel">
+                <summary>Terjadwal / belum jatuh tempo follow-up</summary>
+                <div id="scheduledQueue" class="queue-list"></div>
+              </details>
+              <section class="panel form-panel">
+                <div class="panel-heading">
+                  <div><p class="eyebrow">CATAT INTERAKSI AKTUAL</p><h2>Hasil follow-up</h2></div>
+                  <button id="clearFollowUpSelection" class="text-button" type="button">Kosongkan pilihan</button>
+                </div>
+                <p id="followUpSelectionHelp" class="muted">Pilih invoice dari Customer Follow-Up Queue atau Needs Verification Queue.</p>
+                <form id="followUpForm">
+                  <div id="selectedInvoices" class="selection-list"></div>
+                  <fieldset id="defaultResultFields" disabled>
+                    <legend>Hasil default</legend>
+                    <div class="form-grid">
+                      <label>Hasil <select name="outcome" required></select></label>
+                      <label class="result-note">Catatan <textarea name="note" rows="2"></textarea></label>
+                      <label class="promise-field" hidden>Promise Date <input name="promiseDate" type="date" /></label>
+                      <label class="check-field" hidden>Next Check Date <input name="nextCheckDate" type="date" /></label>
+                      <label class="continued-field checkbox-row" hidden><input name="continuedActionRequired" type="checkbox" /> Perlu tindakan lanjutan</label>
+                      <label class="next-field" hidden>Next Follow-Up <input name="nextFollowUpDate" type="date" /></label>
+                    </div>
+                  </fieldset>
+                  <div id="overrideFields"></div>
+                  <button id="recordFollowUpButton" class="button button-primary" type="submit" disabled>Catat Follow-Up</button>
+                </form>
+              </section>
+              <section id="correctionPanel" class="panel form-panel" hidden>
+                <div><p class="eyebrow">KOREKSI APPEND-ONLY</p><h2>Koreksi hasil yang baru dicatat</h2></div>
+                <p>Correction membuat record historis baru. Record asli tidak diubah atau disembunyikan.</p>
+                <form id="correctionForm">
+                  <div class="form-grid">
+                    <label>Invoice <select name="invoiceId" required></select></label>
+                    <label>Alasan koreksi <textarea name="reason" required rows="2"></textarea></label>
+                  </div>
+                  <fieldset><legend>Hasil koreksi</legend><div id="correctionResultFields" class="form-grid"></div></fieldset>
+                  <button class="button button-secondary" type="submit">Simpan Koreksi</button>
+                </form>
+              </section>
+            </div>
+          </section>
 
-        <section class="panel table-panel">
-          <div class="table-toolbar">
-            <div>
-              <p class="eyebrow">DAFTAR INVOICE</p>
-              <h2 id="tableTitle">Semua piutang terbuka</h2>
+          <section id="importScreen" class="screen" hidden>
+            <div class="page-heading">
+              <div><p class="eyebrow">SERVER-SIDE XLSX</p><h1>Import ERP</h1></div>
+              <span id="importStateBadge" class="state-badge">IDLE</span>
             </div>
-            <label class="search-box">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="m16 16 4 4"/></svg>
-              <span class="sr-only">Cari invoice atau pelanggan</span>
-              <input id="searchInput" type="search" placeholder="Cari invoice / pelanggan" />
-            </label>
-          </div>
-          <div class="active-filter" id="activeFilter" hidden></div>
-          <div class="table-wrap">
-            <table>
-              <thead><tr><th>Invoice</th><th>Pelanggan</th><th>Jatuh tempo</th><th>Posisi</th><th>WhatsApp</th><th class="align-right">Saldo</th></tr></thead>
-              <tbody id="invoiceBody"></tbody>
-            </table>
-          </div>
-          <div class="table-footer"><span id="tableCount">Menampilkan 8 invoice prioritas</span><button class="text-button" id="showMore" type="button">Lihat lebih banyak</button></div>
-        </section>
+            <section class="panel form-panel">
+              <form id="importForm">
+                <div class="form-grid">
+                  <label>File ERP (.xlsx) <input id="importFile" name="file" type="file" accept=".xlsx" required /></label>
+                  <label>Snapshot Date <input name="snapshotDate" type="date" required /></label>
+                  <label>Declared Export Start <input name="rangeStart" type="date" value="2025-05-01" /></label>
+                  <label>Declared Export End <input name="rangeEnd" type="date" /></label>
+                  <label class="checkbox-row"><input name="rangeVerified" type="checkbox" /> Saya sudah memverifikasi rentang export</label>
+                </div>
+                <button id="prepareImportButton" class="button button-primary" type="submit">Upload & Validasi</button>
+              </form>
+            </section>
+            <section id="importResult" class="panel result-panel" hidden></section>
+          </section>
+
+          <section id="customerScreen" class="screen" hidden>
+            <button id="backToDashboard" type="button" class="text-button">← Kembali ke Dashboard</button>
+            <div class="page-heading">
+              <div><p class="eyebrow">CUSTOMER / INVOICE</p><h1 id="customerTitle">Detail customer</h1></div>
+              <div id="customerContext" class="snapshot-context"></div>
+            </div>
+            <section class="detail-grid">
+              <article class="panel">
+                <div class="panel-heading"><div><p class="eyebrow">CURRENT INVOICES</p><h2>Invoice authoritative</h2></div></div>
+                <div class="table-wrap">
+                  <table><thead><tr><th>Pilih</th><th>Invoice</th><th>Invoice Date</th><th>Due Date</th><th>Outstanding</th><th>Aging</th><th>Bucket</th></tr></thead><tbody id="customerInvoiceRows"></tbody></table>
+                </div>
+              </article>
+              <aside class="panel contact-panel">
+                <div><p class="eyebrow">COLLECTION CONTACT</p><h2>Kontak aktif</h2></div>
+                <div id="contactDisplay"></div>
+                <form id="contactForm" hidden>
+                  <label>PIC <input name="picName" type="text" maxlength="200" /></label>
+                  <label>Nomor WhatsApp <input name="phone" type="text" required /></label>
+                  <label>Alasan perubahan <textarea name="changeReason" maxlength="500"></textarea></label>
+                  <button class="button button-secondary" type="submit">Simpan Contact</button>
+                </form>
+                <button id="toggleContactForm" class="text-button" type="button" hidden>Edit Contact</button>
+              </aside>
+            </section>
+            <section class="panel whatsapp-panel">
+              <div class="panel-heading"><div><p class="eyebrow">MANUAL WHATSAPP SHORTCUT</p><h2>Preview sebelum membuka WhatsApp</h2></div></div>
+              <p>1. Pilih invoice. 2. Periksa preview. 3. Buka WhatsApp manual. 4. Kembali dan catat hasil follow-up secara terpisah.</p>
+              <button id="whatsappPreviewButton" class="button button-secondary" type="button">Buat Preview WhatsApp</button>
+              <div id="whatsappPreview" hidden></div>
+            </section>
+          </section>
+        </div>
       </main>
     </div>
 
-    <div class="toast" id="toast" role="status" aria-live="polite"></div>
-    <script src="/vendor/jszip.min.js"></script>
-    <script src="/app.js"></script>
+    <dialog id="warningDialog">
+      <form method="dialog">
+        <p class="eyebrow">CONFIRMATION REQUIRED</p>
+        <h2>Follow-up pada Business Date yang sama</h2>
+        <div id="warningDetails"></div>
+        <div class="dialog-actions">
+          <button value="cancel" class="button button-ghost">Batal</button>
+          <button id="proceedWarningButton" value="default" type="button" class="button button-primary">Tetap Catat Follow-Up</button>
+        </div>
+      </form>
+    </dialog>
+
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+    <script type="module" src="/app.js"></script>
   </body>
 </html>

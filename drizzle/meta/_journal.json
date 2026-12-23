@@ -8,6 +8,62 @@
       "when": 1788807017186,
       "tag": "0000_tidy_stark_industries",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1790360539427,
+      "tag": "0001_persistence_v2",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1790388664257,
+      "tag": "0002_auth_sessions",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1790753660845,
+      "tag": "0003_reconciliation_invoice_date",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1790791200000,
+      "tag": "0004_import_preparation_metadata",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1790794800000,
+      "tag": "0005_snapshot_activation_evidence",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1790802000000,
+      "tag": "0006_follow_up_business_date",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "6",
+      "when": 1790888400000,
+      "tag": "0007_d1_atomic_write_guards",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1790974800000,
+      "tag": "0008_chunked_import_staging",
+      "breakpoints": true
     }
   ]
 }
